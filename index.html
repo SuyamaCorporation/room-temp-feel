@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>体感温度計算 — アプリ工場 #155</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .gradient-hero { background: linear-gradient(135deg, #06b6d4 0%, #10b981 50%, #f59e0b 100%); }
+  .fade { animation: fade 0.4s ease-out; }
+  @keyframes fade { from { opacity: 0; transform: translateY(8px);} to { opacity: 1; transform: none;} }
+  .temp-bar { background: linear-gradient(90deg, #3b82f6 0%, #10b981 35%, #fbbf24 65%, #ef4444 100%); height: 28px; border-radius: 9999px; position: relative; }
+  .temp-marker { position: absolute; top: -4px; width: 4px; height: 36px; background: #1f2937; border-radius: 2px; }
+</style>
+</head>
+<body class="bg-cyan-50 min-h-screen text-gray-800">
+  <header class="gradient-hero py-10 px-6 shadow-md">
+    <div class="max-w-3xl mx-auto">
+      <h1 class="text-3xl md:text-4xl font-bold text-white drop-shadow-sm">🌡️ 体感温度計算</h1>
+      <p class="mt-2 text-cyan-50">気温・湿度・風速から体感温度を算出。複数地点（最大3）を保存。</p>
+      <p id="loadIndicator" class="mt-3 text-sm text-cyan-50">読込中...</p>
+    </div>
+  </header>
+
+  <main class="max-w-3xl mx-auto px-4 py-8 space-y-6">
+    <section class="bg-white rounded-2xl shadow-lg p-6">
+      <h2 class="text-xl font-bold mb-4 text-cyan-700">📝 入力</h2>
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <label class="block">
+          <span class="text-sm font-semibold text-gray-700">気温 (℃)</span>
+          <input id="tempIn" type="number" step="0.1" placeholder="例: 25" aria-label="気温" class="mt-1 w-full border border-cyan-300 rounded-lg p-2" />
+        </label>
+        <label class="block">
+          <span class="text-sm font-semibold text-gray-700">湿度 (%)</span>
+          <input id="humIn" type="number" min="0" max="100" placeholder="例: 60" aria-label="湿度" class="mt-1 w-full border border-cyan-300 rounded-lg p-2" />
+        </label>
+        <label class="block">
+          <span class="text-sm font-semibold text-gray-700">風速 (m/s)</span>
+          <input id="windIn" type="number" step="0.1" min="0" placeholder="例: 2.0" aria-label="風速" class="mt-1 w-full border border-cyan-300 rounded-lg p-2" />
+        </label>
+        <label class="block">
+          <span class="text-sm font-semibold text-gray-700">地点名</span>
+          <input id="nameIn" type="text" placeholder="屋内/屋外/職場" aria-label="地点名" class="mt-1 w-full border border-cyan-300 rounded-lg p-2" />
+        </label>
+      </div>
+      <div class="flex gap-2 mt-5">
+        <button id="calcBtn" aria-label="計算する" class="flex-1 bg-cyan-600 hover:bg-cyan-700 text-white font-bold py-3 rounded-xl shadow-md transition">🧮 計算する</button>
+        <button id="saveBtn" aria-label="地点を保存" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-3 rounded-xl shadow-md">💾 地点保存</button>
+      </div>
+    </section>
+
+    <section id="resultSec" class="bg-white rounded-2xl shadow-lg p-6 hidden fade">
+      <h2 class="text-xl font-bold mb-3 text-cyan-700">📊 結果</h2>
+      <div class="flex items-baseline gap-3">
+        <span id="feelTemp" class="text-5xl font-extrabold text-gray-800">--</span>
+        <span class="text-2xl text-gray-500">℃ 体感</span>
+      </div>
+      <div class="mt-2 text-sm text-gray-600">気温 <span id="rTemp"></span>℃ / 湿度 <span id="rHum"></span>% / 風速 <span id="rWind"></span>m/s</div>
+
+      <div class="mt-5">
+        <div class="temp-bar">
+          <div id="tempMarker" class="temp-marker" style="left: 50%;"></div>
+        </div>
+        <div class="flex justify-between text-xs mt-1 text-gray-600">
+          <span>0℃ 冷</span><span>15℃</span><span>22℃ 快適</span><span>30℃</span><span>40℃ 暑</span>
+        </div>
+      </div>
+
+      <div id="comfortBox" class="mt-5 p-4 rounded-xl border-2"></div>
+      <p id="statusMsg" class="text-sm text-emerald-700 mt-3"></p>
+    </section>
+
+    <section class="bg-white rounded-2xl shadow-lg p-6">
+      <h2 class="text-xl font-bold mb-3 text-cyan-700">📍 保存地点 <span id="spotCount" class="text-sm text-gray-500"></span></h2>
+      <ul id="spotList" class="space-y-2"></ul>
+      <p id="emptyMsg" class="text-gray-400 text-sm">まだ保存された地点はありません（最大3地点）。</p>
+    </section>
+  </main>
+
+  <footer class="text-center text-sm text-gray-500 py-6">© アプリ工場 #155 — localStorage 完結</footer>
+
+<script>
+const KEY = 'app-factory-room-temp-feel-v1';
+let spots = [];
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) spots = JSON.parse(raw) || [];
+  } catch(e) { spots = []; }
+  document.getElementById('loadIndicator').textContent = spots.length > 0 ? `📂 保存済データを表示中（${spots.length}件）` : '🆕 はじめてのご利用です';
+  render();
+}
+
+function save() { localStorage.setItem(KEY, JSON.stringify(spots)); }
+
+// ミスナール式(簡易) + 風速冷却 を組合せた簡易体感温度
+function calcFeel(t, h, w) {
+  // ミスナール式(温暖時): TFEEL = T - 1/2.3*(T-10)*(1 - h/100)
+  let feel = t;
+  if (t >= 10) {
+    feel = t - (1/2.3) * (t - 10) * (1 - h/100);
+  }
+  // 風速冷却: 1m/sあたり約1℃下げる(簡易)
+  feel = feel - w * 1.0;
+  return Math.round(feel * 10) / 10;
+}
+
+function comfortFor(feel) {
+  if (feel < 15) return { label: '寒い・冷える', emoji: '🥶', cls: 'bg-blue-50 border-blue-300 text-blue-800', comment: '厚手の上着を。暖房も検討。' };
+  if (feel < 22) return { label: 'やや涼しい', emoji: '🧥', cls: 'bg-cyan-50 border-cyan-300 text-cyan-800', comment: '長袖が快適。重ね着で調整を。' };
+  if (feel <= 26) return { label: '快適', emoji: '😊', cls: 'bg-emerald-50 border-emerald-300 text-emerald-800', comment: '理想的な温度帯。活動に最適。' };
+  if (feel <= 30) return { label: 'やや暑い', emoji: '😅', cls: 'bg-yellow-50 border-yellow-400 text-yellow-800', comment: '水分補給を意識して。' };
+  return { label: '暑い・熱中症注意', emoji: '🥵', cls: 'bg-red-50 border-red-400 text-red-800', comment: 'こまめな水分補給と休憩を。冷房推奨。' };
+}
+
+function calc() {
+  const t = parseFloat(document.getElementById('tempIn').value);
+  const h = parseFloat(document.getElementById('humIn').value);
+  const w = parseFloat(document.getElementById('windIn').value);
+  if (isNaN(t) || isNaN(h) || isNaN(w)) { alert('すべて数値で入力してください'); return null; }
+  if (h < 0 || h > 100) { alert('湿度は0〜100で入力'); return null; }
+  if (w < 0) { alert('風速は0以上で入力'); return null; }
+  const feel = calcFeel(t, h, w);
+  document.getElementById('feelTemp').textContent = feel.toFixed(1);
+  document.getElementById('rTemp').textContent = t;
+  document.getElementById('rHum').textContent = h;
+  document.getElementById('rWind').textContent = w;
+  // バー位置 0〜40度を 0〜100% に
+  let pct = Math.max(0, Math.min(100, feel / 40 * 100));
+  document.getElementById('tempMarker').style.left = pct + '%';
+  const c = comfortFor(feel);
+  const box = document.getElementById('comfortBox');
+  box.className = 'mt-5 p-4 rounded-xl border-2 ' + c.cls;
+  box.innerHTML = `<div class="text-2xl font-bold">${c.emoji} ${c.label}</div><div class="text-sm mt-1">${c.comment}</div>`;
+  document.getElementById('resultSec').classList.remove('hidden');
+  document.getElementById('statusMsg').textContent = '';
+  return { temp: t, hum: h, wind: w, feel };
+}
+
+function saveSpot() {
+  const res = calc();
+  if (!res) return;
+  const name = document.getElementById('nameIn').value.trim() || '地点';
+  // 同名上書き
+  const idx = spots.findIndex(s => s.name === name);
+  const entry = { name, ...res, ts: new Date().toLocaleString('ja-JP') };
+  if (idx >= 0) { spots[idx] = entry; }
+  else {
+    if (spots.length >= 3) { alert('保存は最大3地点までです。既存を削除してください。'); return; }
+    spots.push(entry);
+  }
+  save();
+  render();
+  document.getElementById('statusMsg').textContent = `💾 「${name}」を保存しました`;
+}
+
+function delSpot(name) {
+  spots = spots.filter(s => s.name !== name);
+  save();
+  render();
+}
+
+function loadSpot(name) {
+  const s = spots.find(sp => sp.name === name);
+  if (!s) return;
+  document.getElementById('tempIn').value = s.temp;
+  document.getElementById('humIn').value = s.hum;
+  document.getElementById('windIn').value = s.wind;
+  document.getElementById('nameIn').value = s.name;
+  calc();
+}
+
+function render() {
+  const list = document.getElementById('spotList');
+  document.getElementById('spotCount').textContent = spots.length > 0 ? `(${spots.length}/3)` : '';
+  const empty = document.getElementById('emptyMsg');
+  list.innerHTML = '';
+  if (spots.length === 0) { empty.classList.remove('hidden'); return; }
+  empty.classList.add('hidden');
+  spots.forEach(s => {
+    const c = comfortFor(s.feel);
+    const li = document.createElement('li');
+    li.className = 'flex items-center justify-between border border-cyan-200 rounded-xl p-3 bg-cyan-50 fade';
+    li.innerHTML = `<div>
+        <div class="font-bold">${c.emoji} ${s.name}: <span class="text-cyan-700">${s.feel.toFixed(1)}℃ 体感</span></div>
+        <div class="text-xs text-gray-600">気温${s.temp}℃ / 湿度${s.hum}% / 風${s.wind}m/s — ${s.ts}</div>
+      </div>
+      <div class="space-x-1">
+        <button data-n="${s.name}" class="loadBtn text-xs bg-blue-500 hover:bg-blue-600 text-white px-2 py-1 rounded" aria-label="読込">🔄</button>
+        <button data-n="${s.name}" class="delBtn text-xs text-red-600 hover:underline" aria-label="削除">🗑</button>
+      </div>`;
+    list.appendChild(li);
+  });
+  list.querySelectorAll('.loadBtn').forEach(b => b.addEventListener('click', e => loadSpot(e.target.dataset.n)));
+  list.querySelectorAll('.delBtn').forEach(b => b.addEventListener('click', e => delSpot(e.target.dataset.n)));
+}
+
+document.getElementById('calcBtn').addEventListener('click', calc);
+document.getElementById('saveBtn').addEventListener('click', saveSpot);
+load();
+</script>
+</body>
+</html>
